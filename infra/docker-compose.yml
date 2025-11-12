@@ -1,0 +1,98 @@
+version: "3.9"
+
+services:
+  db:
+    image: postgis/postgis:15-3.4
+    container_name: tms_db
+    environment:
+      POSTGRES_DB: tms
+      POSTGRES_USER: tms
+      POSTGRES_PASSWORD: tms
+    ports:
+      - "5432:5432"
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tms -d tms"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: tms_redis
+    ports:
+      - "6379:6379"
+
+  mqtt:
+    image: eclipse-mosquitto:2
+    container_name: tms_mqtt
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: tms_backend
+    environment:
+      DATABASE_URL: postgresql+asyncpg://tms:tms@db:5432/tms
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: dev-secret
+      JWT_ALG: HS256
+      ADMIN_USER: admin
+      ADMIN_PASS: admin
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    ports:
+      - "8080:8080"
+
+  processing:
+    build:
+      context: ../processing
+      dockerfile: Dockerfile
+    container_name: tms_processing
+    environment:
+      DATABASE_URL: postgresql+asyncpg://tms:tms@db:5432/tms
+      REDIS_URL: redis://redis:6379/0
+      SPEED_LIMIT_KMH: 90
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: tms_frontend
+    environment:
+      - VITE_GMAPS_API_KEY=${VITE_GMAPS_API_KEY}
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+  nginx:
+    image: nginx:alpine
+    container_name: tms_nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend
+      - frontend
+
+volumes:
+  db_data:
+
+
